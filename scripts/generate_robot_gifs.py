@@ -94,6 +94,99 @@ def to_gif_frame(frame: Image.Image) -> Image.Image:
     return palette
 
 
+def rotate_frame(frame: Image.Image, angle: float) -> Image.Image:
+    resample = getattr(Image, "Resampling", Image).BICUBIC
+    return frame.rotate(angle, resample=resample, expand=False)
+
+
+def move_lower_hand(
+    frame: Image.Image,
+    side: str,
+    angle: float,
+    dx: int = 0,
+    dy: int = 0,
+) -> Image.Image:
+    """Move one of the two lower hand pieces around its inner shoulder joint."""
+    boxes = {
+        "left": (105, 340, 200, 435),
+        "right": (315, 340, 410, 435),
+    }
+    pivots = {
+        "left": (183, 365),
+        "right": (333, 365),
+    }
+    box = boxes[side]
+    pivot = pivots[side]
+    hand = frame.crop(box)
+    frame.paste((0, 0, 0, 0), box)
+
+    local_pivot = (pivot[0] - box[0], pivot[1] - box[1])
+    pivot_layer = Image.new("RGBA", (180, 180), (0, 0, 0, 0))
+    pivot_layer.alpha_composite(
+        hand,
+        (90 - local_pivot[0], 90 - local_pivot[1]),
+    )
+    pivot_layer = pivot_layer.rotate(
+        angle,
+        resample=getattr(Image, "Resampling", Image).BICUBIC,
+        expand=False,
+    )
+    frame.alpha_composite(pivot_layer, (pivot[0] + dx - 90, pivot[1] + dy - 90))
+    return frame
+
+
+def make_large_motion_frame(kind: str, progress: float) -> Image.Image:
+    if kind == "greeting-large":
+        phase = progress * math.tau * 2
+        wave = math.sin(phase)
+        frame = make_art(
+            scale=1.0 + 0.012 * wave,
+            offset=(int(3 * wave), int(-3 * abs(wave))),
+        )
+        frame = move_lower_hand(frame, "right", angle=20 * wave, dy=int(-10 * abs(wave)))
+        frame = move_lower_hand(frame, "left", angle=-4 * wave, dy=int(-2 * abs(wave)))
+        return rotate_frame(frame, 1.8 * wave)
+
+    if kind == "confused-large":
+        phase = progress * math.tau
+        sway = math.sin(phase)
+        frame = make_art(
+            scale=1.0 + 0.01 * math.sin(phase * 2),
+            offset=(int(5 * sway), int(2 * math.sin(phase * 2))),
+        )
+        lift = 0.5 + 0.5 * sway
+        frame = move_lower_hand(frame, "left", angle=-8 * sway, dy=int(-8 * lift))
+        frame = move_lower_hand(frame, "right", angle=8 * sway, dy=int(-8 * lift))
+        draw = ImageDraw.Draw(frame, "RGBA")
+        # Keep the question mark attached to the robot while it settles.
+        alpha = int(180 + 35 * (0.5 + 0.5 * math.sin(phase)))
+        draw.arc((365, 48, 415, 98), 205, 335, fill=(246, 224, 255, alpha), width=4)
+        draw.line((390, 88, 390, 104), fill=(246, 224, 255, alpha), width=4)
+        draw.ellipse((386, 114, 394, 122), fill=(246, 224, 255, alpha))
+        return rotate_frame(frame, 6 * sway)
+
+    return make_art()
+
+
+def write_large_motion_animation(name: str, kind: str, count: int, duration: int) -> None:
+    frames = [
+        to_gif_frame(make_large_motion_frame(kind, index / count))
+        for index in range(count)
+    ]
+    output = ASSET_DIR / name
+    frames[0].save(
+        output,
+        save_all=True,
+        append_images=frames[1:],
+        duration=duration,
+        loop=0,
+        disposal=2,
+        transparency=0,
+        background=0,
+        optimize=False,
+    )
+
+
 def write_animation(name: str, kind: str, count: int, duration: int, scale_fn=None) -> None:
     frames = []
     for index in range(count):
@@ -127,6 +220,8 @@ def main() -> None:
     write_animation("robot-success.gif", "success", 14, 75, lambda t: 0.96 + 0.05 * t)
     write_animation("robot-error.gif", "error", 14, 80, lambda t: 1.0 + 0.012 * math.sin(t * math.tau * 2))
     write_animation("robot-entrance.gif", "success", 18, 55, lambda t: 0.82 + 0.18 * t)
+    write_large_motion_animation("robot-greeting-large.gif", "greeting-large", 18, 75)
+    write_large_motion_animation("robot-confused-large.gif", "confused-large", 20, 75)
 
 
 if __name__ == "__main__":
