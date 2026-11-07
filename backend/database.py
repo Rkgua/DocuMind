@@ -56,3 +56,10 @@ class DocumentChunkDB(SQLModel, table=True):
 
     def set_metadata(self, meta: dict):
         self.metadata_json = json.dumps(meta, ensure_ascii=False)
+
+
+class MessageSourcesDB(SQLModel, table=True):
+    """实际参与回答的资料，独立存储以兼容已有数据库。"""
+    __tablename__ = "message_sources"
+    message_id: str = Field(primary_key=True)
+    sources_json: str = Field(default="[]")

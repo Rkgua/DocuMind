@@ -113,11 +113,15 @@ class VectorStore:
             metadatas=metadatas,
         )
 
-    def similarity_search(self, query: str, k: int = 5) -> list[dict]:
+    def similarity_search(self, query: str, k: int = 5, document_ids: list[str] | None = None) -> list[dict]:
+        if document_ids == [] or self.collection.count() == 0:
+            return []
+        filters = {"where": {"file_id": {"$in": document_ids}}} if document_ids else {}
         query_vec = _embedder.encode_query(query)
         results = self.collection.query(
             query_embeddings=[query_vec],
-            n_results=k,
+            n_results=min(k, self.collection.count()),
+            **filters,
         )
         sources = []
         for i in range(len(results["ids"][0])):

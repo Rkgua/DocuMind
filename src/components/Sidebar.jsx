@@ -12,39 +12,12 @@ import {
   X,
 } from "lucide-react";
 
-function Sidebar({ selectedDocs, onDocsChange, onTotalDocsChange, onNewChat, onLoadHistory }) {
-  const [visible, setVisible] = useState(true);
+function Sidebar({ visible, onClose, historyVersion, sessionId, selectedDocs, onDocsChange, onTotalDocsChange, onNewChat, onLoadHistory }) {
   const sidebarRef = useRef(null);
-  const hideTimerRef = useRef(null);
-
-  // 节流：用 rAF 限制 mouseMove 频率
-  useEffect(() => {
-    let ticking = false;
-    const onMove = (e) => {
-      if (ticking) return;
-      ticking = true;
-      requestAnimationFrame(() => {
-        ticking = false;
-        const triggerZone = window.innerWidth * 0.2;
-        if (e.clientX < triggerZone) {
-          setVisible(true);
-          clearTimeout(hideTimerRef.current);
-        } else {
-          clearTimeout(hideTimerRef.current);
-          hideTimerRef.current = setTimeout(() => setVisible(false), 300);
-        }
-      });
-    };
-    window.addEventListener("mousemove", onMove, { passive: true });
-    return () => {
-      window.removeEventListener("mousemove", onMove);
-      clearTimeout(hideTimerRef.current);
-    };
-  }, []);
-
+  const knownDocIds = useRef(new Set());
+  const initializedDocs = useRef(false);
   const [documents, setDocuments] = useState([]);
   const [history, setHistory] = useState([]);
-  const [activeHistory, setActiveHistory] = useState(null);
   const [uploadProgress, setUploadProgress] = useState([]);
   const [scrapeUrl, setScrapeUrl] = useState("");
   const [isScraping, setIsScraping] = useState(false);
@@ -62,16 +35,21 @@ function Sidebar({ selectedDocs, onDocsChange, onTotalDocsChange, onNewChat, onL
   const loadDocuments = useCallback(async () => {
     try {
       const res = await fetch("/api/documents");
+      if (!res.ok) throw new Error('资料加载失败');
       if (res.ok) {
         const data = await res.json();
         const docs = data.documents || [];
         setDocuments(docs);
         const ids = docs.map(d => d.id);
         onTotalDocsChange(ids);
-        onDocsChange(ids);
+        const previous = knownDocIds.current;
+        const initialized = initializedDocs.current;
+        onDocsChange(selected => initialized ? ids.filter(id => selected.includes(id) || !previous.has(id)) : ids);
+        knownDocIds.current = new Set(ids);
+        initializedDocs.current = true;
       }
     } catch {
-      // 静默失败
+      setErrorMsg("资料加载失败，请点击重试");
     }
   }, [onDocsChange, onTotalDocsChange]);
 
@@ -79,33 +57,27 @@ function Sidebar({ selectedDocs, onDocsChange, onTotalDocsChange, onNewChat, onL
   const loadHistory = useCallback(async () => {
     try {
       const res = await fetch("/api/conversations");
+      if (!res.ok) throw new Error('历史加载失败');
       if (res.ok) {
         const data = await res.json();
         setHistory(data.conversations || []);
-        if (data.conversations?.length > 0 && !activeHistory) {
-          setActiveHistory(data.conversations[0].id);
-        }
       }
     } catch {
-      // 静默失败
+      setErrorMsg("历史对话加载失败，请点击重试");
     }
-  }, [activeHistory]);
+  }, []);
 
   useEffect(() => {
-    Promise.all([loadDocuments(), loadHistory()]).finally(() =>
+    Promise.resolve().then(loadDocuments).finally(() =>
       setLoading(false),
     );
-  }, [loadDocuments, loadHistory]);
+  }, [loadDocuments]);
+
+  useEffect(() => { Promise.resolve().then(loadHistory); }, [historyVersion, loadHistory]);
 
   const handleCheckDoc = useCallback(
     (docId) => {
-      setDocuments((prev) => {
-        const updated = prev.map((d) =>
-          d.id === docId ? { ...d, selected: !d.selected } : d,
-        );
-        onDocsChange(updated.filter((d) => d.selected).map((d) => d.id));
-        return updated;
-      });
+      onDocsChange(prev => prev.includes(docId) ? prev.filter(id => id !== docId) : [...prev, docId]);
     },
     [onDocsChange],
   );
@@ -148,16 +120,14 @@ function Sidebar({ selectedDocs, onDocsChange, onTotalDocsChange, onNewChat, onL
           showError("删除失败");
           return;
         }
-        setDocuments((prev) => {
-          const updated = prev.filter((d) => d.id !== docId);
-          onDocsChange(updated.map((d) => d.id));
-          return updated;
-        });
+        setDocuments(prev => prev.filter(d => d.id !== docId));
+        onDocsChange(selected => selected.filter(id => id !== docId));
+        onTotalDocsChange(ids => ids.filter(id => id !== docId));
       } catch {
         showError("删除失败: 无法连接服务器");
       }
     },
-    [showError, onDocsChange],
+    [showError, onDocsChange, onTotalDocsChange],
   );
 
   // 真实文件上传
@@ -176,11 +146,12 @@ function Sidebar({ selectedDocs, onDocsChange, onTotalDocsChange, onNewChat, onL
         });
         if (!res.ok) {
           setProcessingMsg("");
-          showError(`上传失败: ${res.status}`);
+          const data = await res.json().catch(() => ({}));
+          showError(data.detail || `上传失败: ${res.status}`);
           return;
         }
         const result = await res.json();
-        setProcessingMsg("正在将文本向量化并入库...");
+        setProcessingMsg("正在更新资料列表...");
         await loadDocuments();
         setProcessingMsg("");
         if (result.files) {
@@ -236,7 +207,7 @@ function Sidebar({ selectedDocs, onDocsChange, onTotalDocsChange, onNewChat, onL
 
   // 真实网页抓取
   const handleScrape = useCallback(async () => {
-    if (!scrapeUrl.trim()) return;
+    if (isScraping || !scrapeUrl.trim()) return;
     setIsScraping(true);
     setScrapeError("");
     setProcessingMsg("正在抓取网页内容...");
@@ -251,7 +222,7 @@ function Sidebar({ selectedDocs, onDocsChange, onTotalDocsChange, onNewChat, onL
         setScrapeError(data.detail || `抓取失败: ${res.status}`);
         return;
       }
-      setProcessingMsg("正在将文本向量化并入库...");
+      setProcessingMsg("正在更新资料列表...");
       await loadDocuments();
       setProcessingMsg("");
       setScrapeUrl("");
@@ -259,13 +230,13 @@ function Sidebar({ selectedDocs, onDocsChange, onTotalDocsChange, onNewChat, onL
       setProcessingMsg("");
       setScrapeError("抓取失败: 无法连接服务器");
     } finally {
+      setProcessingMsg("");
       setIsScraping(false);
     }
-  }, [scrapeUrl, loadDocuments]);
+  }, [scrapeUrl, loadDocuments, isScraping]);
 
   const handleHistoryClick = useCallback(
     async (histId) => {
-      setActiveHistory(histId);
       setHistory((prev) =>
         prev.map((h) => ({ ...h, active: h.id === histId })),
       );
@@ -294,17 +265,18 @@ function Sidebar({ selectedDocs, onDocsChange, onTotalDocsChange, onNewChat, onL
       if (res.ok) {
         setHistory((prev) => prev.filter((h) => h.id !== histId));
         // 如果删除的是当前活跃对话，重置
-        setActiveHistory((prev) => (prev === histId ? null : prev));
+        if (sessionId === histId) onNewChat();
       }
     } catch {
       // 静默失败
     }
-  }, []);
+  }, [sessionId, onNewChat]);
 
   return (
     <aside ref={sidebarRef} className={`sidebar ${visible ? '' : 'sidebar-hidden'}`}>
       {/* Header */}
       <div className="sidebar-header">
+        <button className="sidebar-close" onClick={onClose} aria-label="收起资料侧栏"><X size={18} /></button>
         <div className="sidebar-logo">
           <div className="logo-icon">
             <img src="/DocumindRobot.svg" alt="DocuMind" style={{ width: 20, height: 20 }} />
@@ -332,6 +304,7 @@ function Sidebar({ selectedDocs, onDocsChange, onTotalDocsChange, onNewChat, onL
             }}
           >
             {errorMsg}
+            <button onClick={() => { setErrorMsg(''); loadDocuments(); loadHistory(); }} style={{ marginLeft: 8 }}>重试</button>
           </div>
         )}
         {processingMsg && (
@@ -463,19 +436,18 @@ function Sidebar({ selectedDocs, onDocsChange, onTotalDocsChange, onNewChat, onL
                   <label
                     key={doc.id}
                     className="doc-check-item"
-                    onClick={() => handleCheckDoc(doc.id)}
                   >
                     <input
                       type="checkbox"
-                      checked={doc.selected ?? true}
-                      readOnly
+                      checked={selectedDocs.includes(doc.id)}
+                      onChange={() => handleCheckDoc(doc.id)}
                     />
                     <span className="doc-name" title={doc.name}>{doc.title || doc.name}</span>
                     <span className="doc-pages">{doc.pages || ""}</span>
                     <button
                       className="doc-action-btn doc-preview-btn"
                       onClick={(e) => handlePreviewDoc(doc.id, e)}
-                      title="查看分块数据"
+                      title="查看文档内容"
                     >
                       <Eye size={13} />
                     </button>
@@ -527,7 +499,7 @@ function Sidebar({ selectedDocs, onDocsChange, onTotalDocsChange, onNewChat, onL
                 history.map((h) => (
                   <div
                     key={h.id}
-                    className={`history-item ${h.active ? "active" : ""}`}
+                    className={`history-item ${sessionId === h.id ? "active" : ""}`}
                     onClick={() => handleHistoryClick(h.id)}
                   >
                     <MessageSquarePlus size={16} className="history-icon" />
@@ -557,7 +529,7 @@ function Sidebar({ selectedDocs, onDocsChange, onTotalDocsChange, onNewChat, onL
         <div className="preview-overlay" onClick={handleClosePreview}>
           <div className="preview-modal" onClick={(e) => e.stopPropagation()}>
             <div className="preview-header">
-              <h3>文档分块数据</h3>
+              <h3>文档内容</h3>
               <div className="preview-header-right">
                 <span className="preview-chunk-count">{previewChunks.length} 个块</span>
                 <button className="preview-close-btn" onClick={handleClosePreview}>
@@ -573,7 +545,7 @@ function Sidebar({ selectedDocs, onDocsChange, onTotalDocsChange, onNewChat, onL
                 </div>
               ) : previewChunks.length === 0 ? (
                 <div style={{ padding: 24, textAlign: "center", color: "var(--text-secondary)" }}>
-                  暂无分块数据
+                  暂无可预览内容
                 </div>
               ) : (
                 <div className="preview-chunks">

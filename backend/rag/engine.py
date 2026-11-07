@@ -38,28 +38,12 @@ RAG_PROMPT = """你是一个基于本地文档回答问题的智能助手。请�
 
 以下是与用户问题相关的文档内容："""
 
-WEB_PROMPT = """你是一个智能问答助手。用户要求联网回答，请基于你自身的知识来回答问题。注意：
+WEB_PROMPT = """你是一个智能问答助手。用户要求通用问答，请基于你自身的知识来回答问题。注意：
 1. 如实告知用户这是基于你自身知识的回答，不一定与用户本地文档相关
 2. 使用 Markdown 格式排版
 3. 回答要简洁、准确"""
 
-NO_CONTEXT_MSG = "我无法从已导入的文档中找到与这个问题相关的信息。请先导入相关文档再让我回答,或明确要求请联网回答让我基于自身知识来回答。"
-
-# 触发联网模式的短语
-WEB_TRIGGERS = [
-    "请联网回答", "联网回答", "联网搜索", "上网查", "请上网查",
-    "web search", "search online", "联网",
-]
-
-
-def _is_web_mode(message: str) -> bool:
-    """判断用户是否要求联网回答"""
-    msg = message.strip().lower()
-    for t in WEB_TRIGGERS:
-        if t.lower() in msg:
-            return True
-    return False
-
+NO_CONTEXT_MSG = "所选资料中未找到可用于回答的内容。请调整资料范围、导入相关文档，或切换到“通用问答”。"
 
 class RAGEngine:
     """RAG 引擎"""
@@ -77,14 +61,16 @@ class RAGEngine:
         message: str,
         document_ids: list[str] | None = None,
         history: list[dict] | None = None,
+        retrieved_docs: list[dict] | None = None,
+        mode: str = 'documents',
     ) -> AsyncGenerator[str, None]:
         """流式 RAG 对话"""
 
-        # 判断模式
-        is_web = _is_web_mode(message)
+        # 模式由用户显式选择，不根据问题中的关键词切换。
+        is_web = mode == 'general'
 
         if is_web:
-            # 联网模式：跳过 RAG，直接使用 LLM
+            # 通用问答：跳过资料检索，使用模型知识（未联网）。
             messages = [{"role": "system", "content": WEB_PROMPT}]
             if history:
                 for h in history[-10:]:
@@ -105,20 +91,7 @@ class RAGEngine:
             return
 
         # 本地文档模式：检索相关文档
-        relevant_docs = self.vector_store.similarity_search(message, k=5)
-
-        # 按 file_id 过滤（空数组 = 不选任何文档，None = 全部使用）
-        if document_ids is not None:
-            relevant_docs = [
-                d for d in relevant_docs
-                if d["metadata"].get("file_id") in document_ids
-            ]
-
-        # 保留相似度最高的结果（score = 1 - cosine_sim，越低越相关）
-        # 同时丢弃与最佳得分差距过大的结果，确保参考来源有实际价值
-        if relevant_docs:
-            best = relevant_docs[0]["score"]
-            relevant_docs = [d for d in relevant_docs if d["score"] - best < 0.15]
+        relevant_docs = retrieved_docs if retrieved_docs is not None else self.retrieve(message, document_ids)
 
         # 无相关文档时直接返回固定提示
         if not relevant_docs:
@@ -158,22 +131,16 @@ class RAGEngine:
             if chunk.choices[0].delta.content:
                 yield chunk.choices[0].delta.content
 
-    def get_references(self, query: str, document_ids: list[str] | None = None) -> list[dict]:
-        """获取问答的引用来源（按相关性从高到低排序）"""
-        docs = self.vector_store.similarity_search(query, k=5)
-        if document_ids is not None:
-            docs = [d for d in docs if d["metadata"].get("file_id") in document_ids]
-        # 只保留与最佳得分接近的结果
-        if docs:
-            best = docs[0]["score"]
-            docs = [d for d in docs if d["score"] - best < 0.15]
-        # 按 score 升序排列（越小越相关）
-        docs.sort(key=lambda d: d["score"])
-        sources = []
-        for doc in docs:
-            filename = doc["metadata"].get("filename", doc["metadata"].get("file_id", "未知文档"))
-            sources.append({
-                "title": filename,
-                "snippet": doc["content"][:300].strip(),
-            })
-        return sources
+    def retrieve(self, query: str, document_ids: list[str] | None = None) -> list[dict]:
+        docs = self.vector_store.similarity_search(query, k=5, document_ids=document_ids)
+        if not docs:
+            return []
+        best = min(d["score"] for d in docs)
+        return [d for d in docs if d["score"] - best < 0.15]
+
+    @staticmethod
+    def sources_for(docs: list[dict]) -> list[dict]:
+        return [{"title": d["metadata"].get("filename", "未知文档"),
+                 "snippet": d["content"], "chunk_id": d["id"],
+                 "page": str(d["metadata"].get("page", d["metadata"].get("pages", "")))}
+                for d in docs]

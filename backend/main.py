@@ -1,6 +1,7 @@
 """DocuMind 后端 API — FastAPI + RAG + SQLite"""
 
 import os
+import json
 import sys
 import uuid
 import time
@@ -35,7 +36,7 @@ from rag.vector_store import VectorStore
 from rag.engine import RAGEngine
 from parsers.document_parser import parse_file
 from parsers.web_scraper import scrape_url
-from database import init_db, get_session, ConversationDB, MessageDB, DocumentChunkDB
+from database import init_db, get_session, ConversationDB, MessageDB, DocumentChunkDB, MessageSourcesDB
 
 # ---------- 简单限流 ----------
 _rate_window = 60       # 60 秒窗口
@@ -85,6 +86,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Session-Id", "X-Message-Id"],
 )
 
 
@@ -97,6 +99,10 @@ async def chat(req: ChatRequest, request: Request):
     client_ip = request.client.host if request.client else "unknown"
     if not _check_rate(client_ip):
         raise HTTPException(status_code=429, detail="请求太频繁，请稍后再试")
+    session_id = req.session_id or str(uuid.uuid4())
+    ai_message_id = str(uuid.uuid4())
+    retrieved_docs = rag_engine.retrieve(req.message, req.document_ids) if req.mode == 'documents' else []
+    sources = rag_engine.sources_for(retrieved_docs)
     async def generate():
         nonlocal req
         full_content = ""
@@ -117,12 +123,13 @@ async def chat(req: ChatRequest, request: Request):
             message=req.message,
             document_ids=req.document_ids,
             history=history,
+            retrieved_docs=retrieved_docs,
+            mode=req.mode,
         ):
             full_content += chunk
             yield chunk
 
         # 保存消息到 MessageDB
-        session_id = req.session_id or str(uuid.uuid4())
         with get_session() as db:
             conv = db.get(ConversationDB, session_id)
             if not conv:
@@ -138,27 +145,24 @@ async def chat(req: ChatRequest, request: Request):
             db.add(user_msg)
             if full_content.strip():
                 ai_msg = MessageDB(
-                    id=str(uuid.uuid4()),
+                    id=ai_message_id,
                     conversation_id=session_id,
                     role="assistant",
                     content=full_content,
                 )
                 db.add(ai_msg)
+                db.add(MessageSourcesDB(message_id=ai_message_id, sources_json=json.dumps(sources, ensure_ascii=False)))
             db.commit()
 
-    return StreamingResponse(generate(), media_type="text/plain")
+    return StreamingResponse(generate(), media_type="text/plain", headers={"X-Session-Id": session_id, "X-Message-Id": ai_message_id})
 
 
 @app.get("/api/chat/{message_id}/references")
-async def get_references(message_id: str, q: str = ""):
+async def get_references(message_id: str):
     """获取某条消息的引用来源"""
-    if not q:
-        return ReferencesResponse(sources=[])
-    sources = rag_engine.get_references(query=q)
-    return ReferencesResponse(sources=[
-        ReferenceSource(title=s["title"], snippet=s["snippet"])
-        for s in sources
-    ])
+    with get_session() as db:
+        record = db.get(MessageSourcesDB, message_id)
+        return {"sources": json.loads(record.sources_json) if record else []}
 
 
 # ==================== 文档管理 ====================
@@ -278,7 +282,9 @@ async def get_conversation(session_id: str):
                 .where(MessageDB.conversation_id == session_id)
                 .order_by(MessageDB.created_at))
         rows = db.exec(stmt).all()
-        return {"messages": [{"role": r.role, "content": r.content} for r in rows]}
+        return {"messages": [{"id": r.id, "role": r.role, "content": r.content,
+                              "sources": json.loads(source.sources_json) if (source := db.get(MessageSourcesDB, r.id)) else []}
+                             for r in rows]}
 
 
 @app.delete("/api/conversations/{session_id}")
@@ -289,6 +295,11 @@ async def delete_conversation(session_id: str):
         conv = db.get(ConversationDB, session_id)
         if not conv:
             raise HTTPException(status_code=404, detail="会话未找到")
+        message_ids = db.exec(select(MessageDB.id).where(MessageDB.conversation_id == session_id)).all()
+        for message_id in message_ids:
+            source = db.get(MessageSourcesDB, message_id)
+            if source:
+                db.delete(source)
         db.exec(delete(MessageDB).where(MessageDB.conversation_id == session_id))
         db.delete(conv)
         db.commit()

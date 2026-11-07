@@ -71,7 +71,8 @@ function MarkdownRenderer({ content }) {
     <ReactMarkdown
       remarkPlugins={[remarkGfm]}
       components={{
-        code({ node, inline, className, children, ...props }) {
+        code({ node: _node, inline, className, children, ...props }) {
+          void _node
           const match = /language-(\w+)/.exec(className || '')
           if (!inline && match) {
             return <CodeBlock language={match[1]}>{children}</CodeBlock>

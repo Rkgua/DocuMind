@@ -1143,16 +1143,42 @@
 /* ========== 机器人头像动画 ========== */
 .robot-fixed {
   position: fixed;
-  left: calc(var(--sidebar-width) + 30px);
-  bottom: 130px;
+  right: 18px;
+  bottom: 170px;
   z-index: 999;
   line-height: 0;
 }
 
 @media (max-width: 900px) {
   .robot-fixed {
-    left: calc(var(--sidebar-width) + 16px);
-    transform: scale(0.82);
-    transform-origin: left bottom;
+    display: none;
   }
+}
+
+.sidebar-header { position: relative; }
+.sidebar-close { position: absolute; right: 12px; top: 18px; padding: 6px; }
+.sidebar-backdrop { display: none; }
+.chat-area { margin-left: 0; transition: margin-left 0.25s ease; }
+.sidebar-open .chat-area { margin-left: var(--sidebar-width); }
+.robot-fixed { pointer-events: none; opacity: 0.8; }
+.robot-fixed img { width: 88px !important; height: 88px !important; }
+.primary-cta { margin-top: 24px; padding: 12px 22px; background: var(--accent); color: #10101a; border-radius: 10px; font-weight: 600; }
+.starter-prompts { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-top: 20px; }
+.starter-prompts button { padding: 10px 14px; border: 1px solid var(--border-color); border-radius: 10px; background: var(--bg-secondary); }
+.source-scope { display: block; color: var(--text-secondary); font-size: 12px; margin-bottom: 10px; }
+.input-context { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; flex-wrap: wrap; }
+.input-context .source-scope { margin-bottom: 0; }
+.input-context select { background: var(--bg-secondary); color: var(--text-primary); border: 1px solid var(--border-color); border-radius: 6px; padding: 6px; }
+.message-status { margin-top: 10px; color: var(--text-secondary); font-size: 12px; }
+.message-status button { color: var(--accent); margin-left: 8px; }
+.jump-latest { display: flex; align-items: center; gap: 6px; margin: 0 auto 10px; padding: 8px 14px; background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 20px; }
+button:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+@media (max-width: 900px) {
+  .sidebar-open .chat-area { margin-left: 0; }
+  .sidebar { width: min(320px, 88vw); }
+  .sidebar-backdrop { display: block; position: fixed; inset: 0; background: #0009; z-index: 999; }
+  .chat-input-area { padding: 12px; }
+  .chat-messages { padding: 16px 12px; }
+  .chat-header { padding: 12px; }
+  .empty-state { padding: 24px 12px; }
 }

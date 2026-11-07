@@ -6,6 +6,9 @@ import RobotAvatar from "./components/RobotAvatar";
 
 function App() {
   //状态管理部分
+  const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth > 900);
+  const [historyVersion, setHistoryVersion] = useState(0);
+  const [mode, setMode] = useState('documents');
   const [messages, setMessages] = useState([]);
   const [isStreaming, setIsStreaming] = useState(false);
   const [selectedDocs, setSelectedDocs] = useState([]);
@@ -56,12 +59,13 @@ function App() {
   // 用户发送后进入思考，收到首个流式片段后进入输出状态
   const handleSend = useCallback(
     async (text) => {
+      if (abortControllerRef.current) return;
       const userMsg = { role: "user", content: text };
       setMessages((prev) => [...prev, userMsg]);
 
       setIsStreaming(true);
       setRobotStatusFor("thinking");
-      const aiMsgId = Date.now();
+      const aiMsgId = crypto.randomUUID();
       const aiMsg = { role: "ai", content: "", id: aiMsgId };
       setMessages((prev) => [...prev, aiMsg]);
 
@@ -82,6 +86,7 @@ function App() {
             document_ids:
               selectedDocs.length === totalDocIds.length ? null : selectedDocs,
             session_id: sessionId,
+            mode,
           }),
           signal: controller.signal,
         });
@@ -90,14 +95,17 @@ function App() {
 
         // 读取响应头的 session_id
         const newSessionId = response.headers.get("X-Session-Id");
+        if (abortControllerRef.current !== controller) return;
         if (newSessionId) setSessionId(newSessionId);
 
+        const savedMessageId = response.headers.get("X-Message-Id");
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let fullContent = "";
 
         while (true) {
           const { done, value } = await reader.read();
+          if (abortControllerRef.current !== controller) return;
           if (done) break;
           const chunk = decoder.decode(value, { stream: true });
           if (chunk && !hasOutput) {
@@ -112,16 +120,19 @@ function App() {
           );
         }
 
+        if (abortControllerRef.current !== controller) return;
+        setHistoryVersion(v => v + 1);
         // 流结束后获取引用来源
         try {
           const refRes = await fetch(
-            `/api/chat/${aiMsgId}/references?q=${encodeURIComponent(text)}`,
+            `/api/chat/${savedMessageId}/references`,
             {
               signal: controller.signal,
             },
           );
           if (refRes.ok) {
             const refData = await refRes.json();
+            if (abortControllerRef.current !== controller) return;
             setReferences((prev) => ({
               ...prev,
               [aiMsgId]: refData.sources || [],
@@ -130,10 +141,12 @@ function App() {
         } catch {
           // 引用数据可选，获取失败不影响主流程
         }
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || abortControllerRef.current !== controller) return;
         terminalStatusSet = true;
         setRobotStatusFor("success", 900);
       } catch (err) {
+        if (abortControllerRef.current !== controller) return;
+        setMessages(prev => prev.map(m => m.id === aiMsgId ? { ...m, status: err.name === "AbortError" ? "stopped" : "error", retryText: text } : m));
         if (err.name !== "AbortError") {
           setMessages((prev) =>
             prev.map((m) =>
@@ -146,12 +159,14 @@ function App() {
           setRobotStatusFor("error", 1100);
         }
       } finally {
-        setIsStreaming(false);
-        if (!terminalStatusSet) setRobotStatus("idle");
-        abortControllerRef.current = null;
+        if (abortControllerRef.current === controller) {
+          setIsStreaming(false);
+          if (!terminalStatusSet) setRobotStatus("idle");
+          abortControllerRef.current = null;
+        }
       }
     },
-    [selectedDocs, totalDocIds, sessionId, setRobotStatusFor],
+    [selectedDocs, totalDocIds, sessionId, mode, setRobotStatusFor],
   );
 
   const handleStop = useCallback(() => {
@@ -161,12 +176,20 @@ function App() {
   }, []);
 
   const handleNewChat = useCallback(() => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setIsStreaming(false);
+    setRobotStatus("idle");
     setMessages([]);
     setReferences({});
     setSessionId(null);
   }, []);
 
   const handleLoadHistory = useCallback((historyMessages, histId) => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setIsStreaming(false);
+    setRobotStatus("idle");
     // 给历史消息补 id（用于参考来源匹配）
     const withIds = historyMessages.map((msg, i) => ({
       ...msg,
@@ -174,11 +197,14 @@ function App() {
     }));
     setMessages(withIds);
     setSessionId(histId);
-    setReferences({});
+    setReferences(Object.fromEntries(withIds.map(m => [m.id, m.sources || []])));
   }, []);
 
+  useEffect(() => () => abortControllerRef.current?.abort(), []);
+
   return (
-    <div className="app-container">
+    <div className={`app-container ${sidebarOpen ? "sidebar-open" : ""}`}>
+      {sidebarOpen && <button className="sidebar-backdrop" aria-label="关闭侧栏" onClick={() => setSidebarOpen(false)} />}
       <div className="robot-fixed">
         <RobotAvatar
           status={robotStatus}
@@ -186,6 +212,10 @@ function App() {
         />
       </div>
       <Sidebar
+        visible={sidebarOpen}
+        onClose={() => setSidebarOpen(false)}
+        historyVersion={historyVersion}
+        sessionId={sessionId}
         selectedDocs={selectedDocs}
         onDocsChange={setSelectedDocs}
         onTotalDocsChange={setTotalDocIds}
@@ -193,6 +223,12 @@ function App() {
         onLoadHistory={handleLoadHistory}
       />
       <ChatArea
+        mode={mode}
+        onModeChange={setMode}
+        onToggleSidebar={() => setSidebarOpen(v => !v)}
+        onOpenLibrary={() => setSidebarOpen(true)}
+        selectedCount={selectedDocs.length}
+        totalCount={totalDocIds.length}
         messages={messages}
         onSend={handleSend}
         onStop={handleStop}

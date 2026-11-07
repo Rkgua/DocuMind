@@ -1,12 +1,14 @@
 """Pydantic 请求/响应模型"""
 
 from pydantic import BaseModel
+from typing import Literal
 
 
 class ChatRequest(BaseModel):
     message: str
     document_ids: list[str] | None = None
     session_id: str | None = None
+    mode: Literal['documents', 'general'] = 'documents'
 
 
 class ScrapeRequest(BaseModel):
