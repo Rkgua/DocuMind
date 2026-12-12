@@ -1,571 +1,297 @@
-import { useState, useRef, useCallback, useEffect } from "react";
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  MessageSquarePlus,
-  Upload,
-  Globe,
-  Trash2,
-  History,
-  Plus,
-  Library,
-  Loader2,
-  Eye,
-  X,
-} from "lucide-react";
+  Eye, FileText, Link2, LoaderCircle, MessageSquare, PanelLeftClose, Plus,
+  SquarePen, Trash2, Upload, X,
+} from 'lucide-react'
+import RobotAvatar from './RobotAvatar'
 
-function Sidebar({ visible, onClose, historyVersion, sessionId, selectedDocs, onDocsChange, onTotalDocsChange, onNewChat, onLoadHistory }) {
-  const sidebarRef = useRef(null);
-  const knownDocIds = useRef(new Set());
-  const initializedDocs = useRef(false);
-  const [documents, setDocuments] = useState([]);
-  const [history, setHistory] = useState([]);
-  const [uploadProgress, setUploadProgress] = useState([]);
-  const [scrapeUrl, setScrapeUrl] = useState("");
-  const [isScraping, setIsScraping] = useState(false);
-  const [isDragOver, setIsDragOver] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [errorMsg, setErrorMsg] = useState("");
-  const [scrapeError, setScrapeError] = useState("");
-  const [previewDoc, setPreviewDoc] = useState(null);
-  const [previewChunks, setPreviewChunks] = useState([]);
-  const [previewLoading, setPreviewLoading] = useState(false);
-  const [processingMsg, setProcessingMsg] = useState("");
-  const fileInputRef = useRef(null);
-
-  // 加载文档列表
-  const loadDocuments = useCallback(async () => {
-    try {
-      const res = await fetch("/api/documents");
-      if (!res.ok) throw new Error('资料加载失败');
-      if (res.ok) {
-        const data = await res.json();
-        const docs = data.documents || [];
-        setDocuments(docs);
-        const ids = docs.map(d => d.id);
-        onTotalDocsChange(ids);
-        const previous = knownDocIds.current;
-        const initialized = initializedDocs.current;
-        onDocsChange(selected => initialized ? ids.filter(id => selected.includes(id) || !previous.has(id)) : ids);
-        knownDocIds.current = new Set(ids);
-        initializedDocs.current = true;
-      }
-    } catch {
-      setErrorMsg("资料加载失败，请点击重试");
-    }
-  }, [onDocsChange, onTotalDocsChange]);
-
-  // 加载历史对话
-  const loadHistory = useCallback(async () => {
-    try {
-      const res = await fetch("/api/conversations");
-      if (!res.ok) throw new Error('历史加载失败');
-      if (res.ok) {
-        const data = await res.json();
-        setHistory(data.conversations || []);
-      }
-    } catch {
-      setErrorMsg("历史对话加载失败，请点击重试");
-    }
-  }, []);
-
+function Dialog({ title, onClose, children }) {
+  const ref = useRef(null)
   useEffect(() => {
-    Promise.resolve().then(loadDocuments).finally(() =>
-      setLoading(false),
-    );
-  }, [loadDocuments]);
-
-  useEffect(() => { Promise.resolve().then(loadHistory); }, [historyVersion, loadHistory]);
-
-  const handleCheckDoc = useCallback(
-    (docId) => {
-      onDocsChange(prev => prev.includes(docId) ? prev.filter(id => id !== docId) : [...prev, docId]);
-    },
-    [onDocsChange],
-  );
-
-  const showError = useCallback((msg) => {
-    setErrorMsg(msg);
-    setTimeout(() => setErrorMsg(""), 4000);
-  }, []);
-
-  const handlePreviewDoc = useCallback(async (docId, e) => {
-    e.stopPropagation();
-    setPreviewLoading(true);
-    setPreviewDoc(docId);
-    try {
-      const res = await fetch(`/api/documents/${docId}/chunks`);
-      if (res.ok) {
-        const data = await res.json();
-        setPreviewChunks(data.chunks || []);
-      }
-    } catch {
-      setPreviewChunks([]);
-    } finally {
-      setPreviewLoading(false);
-    }
-  }, []);
-
-  const handleClosePreview = useCallback(() => {
-    setPreviewDoc(null);
-    setPreviewChunks([]);
-  }, []);
-
-  const handleDeleteDoc = useCallback(
-    async (docId, e) => {
-      e.stopPropagation();
-      try {
-        const res = await fetch(`/api/documents/${docId}`, {
-          method: "DELETE",
-        });
-        if (!res.ok) {
-          showError("删除失败");
-          return;
-        }
-        setDocuments(prev => prev.filter(d => d.id !== docId));
-        onDocsChange(selected => selected.filter(id => id !== docId));
-        onTotalDocsChange(ids => ids.filter(id => id !== docId));
-      } catch {
-        showError("删除失败: 无法连接服务器");
-      }
-    },
-    [showError, onDocsChange, onTotalDocsChange],
-  );
-
-  // 真实文件上传
-  const handleUpload = useCallback(
-    async (files) => {
-      const formData = new FormData();
-      Array.from(files).forEach((file) => formData.append("files", file));
-      const fileNames = Array.from(files).map(f => f.name);
-
-      setProcessingMsg(`正在解析 ${fileNames[0]}${fileNames.length > 1 ? ` 等 ${fileNames.length} 个文件` : ''}...`);
-
-      try {
-        const res = await fetch("/api/documents/upload", {
-          method: "POST",
-          body: formData,
-        });
-        if (!res.ok) {
-          setProcessingMsg("");
-          const data = await res.json().catch(() => ({}));
-          showError(data.detail || `上传失败: ${res.status}`);
-          return;
-        }
-        const result = await res.json();
-        setProcessingMsg("正在更新资料列表...");
-        await loadDocuments();
-        setProcessingMsg("");
-        if (result.files) {
-          setUploadProgress(
-            result.files.map((f) => ({
-              id: f.id,
-              name: f.name,
-              status: "done",
-              progress: 100,
-            })),
-          );
-          setTimeout(() => setUploadProgress([]), 3000);
-        }
-      } catch {
-        setProcessingMsg("");
-        showError("上传失败: 无法连接服务器");
-      }
-    },
-    [loadDocuments, showError],
-  );
-
-  const handleFileChange = useCallback(
-    (e) => {
-      const files = e.target.files;
-      if (files?.length) {
-        handleUpload(files);
-      }
-      e.target.value = "";
-    },
-    [handleUpload],
-  );
-
-  const handleDrop = useCallback(
-    (e) => {
-      e.preventDefault();
-      setIsDragOver(false);
-      const files = e.dataTransfer.files;
-      if (files?.length) {
-        handleUpload(files);
-      }
-    },
-    [handleUpload],
-  );
-
-  const handleDragOver = useCallback((e) => {
-    e.preventDefault();
-    setIsDragOver(true);
-  }, []);
-
-  const handleDragLeave = useCallback(() => {
-    setIsDragOver(false);
-  }, []);
-
-  // 真实网页抓取
-  const handleScrape = useCallback(async () => {
-    if (isScraping || !scrapeUrl.trim()) return;
-    setIsScraping(true);
-    setScrapeError("");
-    setProcessingMsg("正在抓取网页内容...");
-    try {
-      const res = await fetch("/api/documents/scrape", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: scrapeUrl.trim() }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        setScrapeError(data.detail || `抓取失败: ${res.status}`);
-        return;
-      }
-      setProcessingMsg("正在更新资料列表...");
-      await loadDocuments();
-      setProcessingMsg("");
-      setScrapeUrl("");
-    } catch {
-      setProcessingMsg("");
-      setScrapeError("抓取失败: 无法连接服务器");
-    } finally {
-      setProcessingMsg("");
-      setIsScraping(false);
-    }
-  }, [scrapeUrl, loadDocuments, isScraping]);
-
-  const handleHistoryClick = useCallback(
-    async (histId) => {
-      setHistory((prev) =>
-        prev.map((h) => ({ ...h, active: h.id === histId })),
-      );
-      // 加载该历史对话的消息
-      try {
-        const res = await fetch(`/api/conversations/${histId}`);
-        if (res.ok) {
-          const data = await res.json();
-          if (data.messages && onLoadHistory) {
-            onLoadHistory(data.messages, histId);
-          }
-        }
-      } catch {
-        // 加载历史失败不提示
-      }
-    },
-    [onLoadHistory],
-  );
-
-  const handleDeleteHistory = useCallback(async (histId, e) => {
-    e.stopPropagation();
-    try {
-      const res = await fetch(`/api/conversations/${histId}`, {
-        method: "DELETE",
-      });
-      if (res.ok) {
-        setHistory((prev) => prev.filter((h) => h.id !== histId));
-        // 如果删除的是当前活跃对话，重置
-        if (sessionId === histId) onNewChat();
-      }
-    } catch {
-      // 静默失败
-    }
-  }, [sessionId, onNewChat]);
+    const dialog = ref.current
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
 
   return (
-    <aside ref={sidebarRef} className={`sidebar ${visible ? '' : 'sidebar-hidden'}`}>
-      {/* Header */}
-      <div className="sidebar-header">
-        <button className="sidebar-close" onClick={onClose} aria-label="收起资料侧栏"><X size={18} /></button>
-        <div className="sidebar-logo">
-          <div className="logo-icon">
-            <img src="/DocumindRobot.svg" alt="DocuMind" style={{ width: 20, height: 20 }} />
-          </div>
-          DocuMind
-        </div>
-        <button className="new-chat-btn" onClick={() => { onNewChat(); loadHistory(); }}>
-          <Plus size={16} />
-          新建对话
-        </button>
+    <dialog ref={ref} aria-label={title} onCancel={onClose}
+      onClick={e => { if (e.target === ref.current) onClose() }}>
+      <div className="modal-content">
+        <header>
+          <h2>{title}</h2>
+          <button className="icon" aria-label="关闭" onClick={onClose}><X /></button>
+        </header>
+        {children}
       </div>
-
-      {/* Scrollable Content */}
-      <div className="sidebar-scroll">
-        {/* Error Banner */}
-        {errorMsg && (
-          <div
-            style={{
-              padding: "8px 12px",
-              marginBottom: 8,
-              background: "rgba(239,68,68,0.15)",
-              color: "#f87171",
-              borderRadius: "var(--radius-sm)",
-              fontSize: "0.8rem",
-            }}
-          >
-            {errorMsg}
-            <button onClick={() => { setErrorMsg(''); loadDocuments(); loadHistory(); }} style={{ marginLeft: 8 }}>重试</button>
-          </div>
-        )}
-        {processingMsg && (
-          <div className="processing-banner">
-            <div className="processing-spinner" />
-            {processingMsg}
-          </div>
-        )}
-        {/* Knowledge Base Section */}
-        <div className="sidebar-section">
-          <div className="sidebar-section-header">
-            <span>知识库管理</span>
-            <Library size={14} />
-          </div>
-          <div className="sidebar-section-body">
-            {/* File Upload */}
-            <div
-              className={`upload-zone ${isDragOver ? "drag-over" : ""}`}
-              onClick={() => fileInputRef.current?.click()}
-              onDrop={handleDrop}
-              onDragOver={handleDragOver}
-              onDragLeave={handleDragLeave}
-            >
-              <div className="upload-icon">
-                <Upload size={28} />
-              </div>
-              <div className="upload-text">
-                <strong>点击上传</strong> 或拖拽文件到此处
-              </div>
-              <div className="upload-hint">支持 PDF、DOCX、PPTX、MD、TXT 格式</div>
-              <input
-                ref={fileInputRef}
-                type="file"
-                multiple
-                accept=".pdf,.docx,.doc,.pptx,.ppt,.md,.txt"
-                style={{ display: "none" }}
-                onChange={handleFileChange}
-              />
-            </div>
-
-            {/* Upload Progress */}
-            {uploadProgress.length > 0 && (
-              <div className="upload-progress">
-                {uploadProgress.map((item) => (
-                  <div key={item.id} className="upload-progress-item">
-                    <span className="file-name">{item.name}</span>
-                    <span className="file-status">
-                      {item.status === "done"
-                        ? "✅ 上传成功"
-                        : `${Math.round(item.progress)}%`}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {/* Document Check List */}
-            <div style={{ padding: "8px 0" }}>
-              <div className="web-scraper">
-                <input
-                  type="text"
-                  placeholder="输入网页 URL 一键解析"
-                  value={scrapeUrl}
-                  onChange={(e) => setScrapeUrl(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && handleScrape()}
-                />
-                <button
-                  className="scrape-btn"
-                  onClick={handleScrape}
-                  disabled={isScraping || !scrapeUrl.trim()}
-                >
-                  {isScraping ? (
-                    <Loader2
-                      size={14}
-                      style={{ animation: "spin 0.6s linear infinite" }}
-                    />
-                  ) : (
-                    <Globe size={14} />
-                  )}
-                  {isScraping ? "" : "抓取"}
-                </button>
-              </div>
-              {scrapeError && (
-                <div
-                  style={{
-                    padding: "4px 8px 0",
-                    fontSize: "0.75rem",
-                    color: "#f87171",
-                  }}
-                >
-                  {scrapeError}
-                </div>
-              )}
-            </div>
-
-            {/* 入库文档列表 */}
-            <div
-              className="sidebar-section-header"
-              style={{ paddingBottom: 4 }}
-            >
-              <span>已入库文档</span>
-            </div>
-            {loading ? (
-              <div
-                style={{
-                  padding: "16px 8px",
-                  textAlign: "center",
-                  color: "var(--text-sidebar-secondary)",
-                  fontSize: "0.8rem",
-                }}
-              >
-                <div className="spinner" style={{ margin: "0 auto 8px" }} />
-                加载中...
-              </div>
-            ) : documents.length === 0 ? (
-              <div
-                style={{
-                  padding: "16px 8px",
-                  textAlign: "center",
-                  color: "var(--text-sidebar-secondary)",
-                  fontSize: "0.8rem",
-                }}
-              >
-                暂无文档，请上传或抓取
-              </div>
-            ) : (
-              <div className="doc-check-list">
-                {documents.map((doc) => (
-                  <label
-                    key={doc.id}
-                    className="doc-check-item"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={selectedDocs.includes(doc.id)}
-                      onChange={() => handleCheckDoc(doc.id)}
-                    />
-                    <span className="doc-name" title={doc.name}>{doc.title || doc.name}</span>
-                    <span className="doc-pages">{doc.pages || ""}</span>
-                    <button
-                      className="doc-action-btn doc-preview-btn"
-                      onClick={(e) => handlePreviewDoc(doc.id, e)}
-                      title="查看文档内容"
-                    >
-                      <Eye size={13} />
-                    </button>
-                    <button
-                      className="doc-action-btn doc-delete-btn"
-                      onClick={(e) => handleDeleteDoc(doc.id, e)}
-                      title="删除文档"
-                    >
-                      <Trash2 size={13} />
-                    </button>
-                  </label>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* History Section */}
-        <div className="sidebar-section" style={{ flex: 1, minHeight: 0 }}>
-          <div className="sidebar-section-header">
-            <span>历史对话</span>
-            <History size={14} />
-          </div>
-          <div className="sidebar-section-body" style={{ overflow: "hidden" }}>
-            <div className="history-list">
-              {loading ? (
-                <div
-                  style={{
-                    padding: "24px 8px",
-                    textAlign: "center",
-                    color: "var(--text-sidebar-secondary)",
-                    fontSize: "0.8rem",
-                  }}
-                >
-                  加载中...
-                </div>
-              ) : history.length === 0 ? (
-                <div
-                  style={{
-                    padding: "24px 8px",
-                    textAlign: "center",
-                    color: "var(--text-sidebar-secondary)",
-                    fontSize: "0.8rem",
-                  }}
-                >
-                  暂无历史对话
-                </div>
-              ) : (
-                history.map((h) => (
-                  <div
-                    key={h.id}
-                    className={`history-item ${sessionId === h.id ? "active" : ""}`}
-                    onClick={() => handleHistoryClick(h.id)}
-                  >
-                    <MessageSquarePlus size={16} className="history-icon" />
-                    <div className="history-info">
-                      <div className="history-title">{h.title}</div>
-                      <div className="history-date">
-                        {h.created_at || h.date}
-                      </div>
-                    </div>
-                    <button
-                      className="history-delete-btn"
-                      onClick={(e) => handleDeleteHistory(h.id, e)}
-                      title="删除对话"
-                    >
-                      <Trash2 size={12} />
-                    </button>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* 分块预览弹窗 */}
-      {previewDoc && (
-        <div className="preview-overlay" onClick={handleClosePreview}>
-          <div className="preview-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="preview-header">
-              <h3>文档内容</h3>
-              <div className="preview-header-right">
-                <span className="preview-chunk-count">{previewChunks.length} 个块</span>
-                <button className="preview-close-btn" onClick={handleClosePreview}>
-                  <X size={18} />
-                </button>
-              </div>
-            </div>
-            <div className="preview-body">
-              {previewLoading ? (
-                <div style={{ padding: 24, textAlign: "center", color: "var(--text-secondary)" }}>
-                  <div className="spinner" style={{ margin: "0 auto 8px" }} />
-                  加载中...
-                </div>
-              ) : previewChunks.length === 0 ? (
-                <div style={{ padding: 24, textAlign: "center", color: "var(--text-secondary)" }}>
-                  暂无可预览内容
-                </div>
-              ) : (
-                <div className="preview-chunks">
-                  {previewChunks.map((chunk, i) => (
-                    <div key={chunk.id} className="preview-chunk-item">
-                      <div className="preview-chunk-header">
-                        <span className="preview-chunk-num">块 #{i + 1}</span>
-                        <span className="preview-chunk-id">{chunk.id}</span>
-                      </div>
-                      <pre className="preview-chunk-content">{chunk.content}</pre>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-    </aside>
-  );
+    </dialog>
+  )
 }
 
-export default Sidebar;
+function DocumentPreview({ doc, onClose }) {
+  const [chunks, setChunks] = useState(null)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    const controller = new AbortController()
+    fetch(`/api/documents/${doc.id}/chunks`, { signal: controller.signal })
+      .then(res => {
+        if (!res.ok) throw new Error()
+        return res.json()
+      })
+      .then(data => setChunks(data.chunks || []))
+      .catch(() => { if (!controller.signal.aborted) setFailed(true) })
+    return () => controller.abort()
+  }, [doc.id])
+
+  return (
+    <Dialog title={doc.title || doc.name} onClose={onClose}>
+      <div className="preview">
+        {failed ? <p role="alert">预览加载失败，请重新打开。</p> :
+          !chunks ? <p role="status">正在加载原文…</p> :
+            !chunks.length ? <p>暂无可预览内容</p> :
+              chunks.map((chunk, i) => (
+                <article key={chunk.id}>
+                  <small title={chunk.id}>片段 {i + 1} / {chunks.length}</small>
+                  <p>{chunk.content}</p>
+                </article>
+              ))}
+      </div>
+    </Dialog>
+  )
+}
+
+function ImportDialog({ tab, onTab, busy, error, onSubmit }) {
+  const [dragging, setDragging] = useState(false)
+  const [url, setUrl] = useState('')
+  const picker = useRef(null)
+
+  function upload(files) {
+    if (!files.length || busy) return
+    const form = new FormData()
+    for (const file of files) form.append('files', file)
+    onSubmit('upload', { body: form }, files.length)
+  }
+
+  return (
+    <Dialog title="导入资料" onClose={() => onTab(null)}>
+      <div className="import-body">
+        <div className="tabs">
+          <button aria-pressed={tab === 'file'} disabled={!!busy} onClick={() => onTab('file')}><Upload />上传文档</button>
+          <button aria-pressed={tab === 'web'} disabled={!!busy} onClick={() => onTab('web')}><Link2 />导入网页</button>
+        </div>
+        {busy ? <p className="processing" role="status"><LoaderCircle />{busy}</p> :
+          tab === 'file' ? (
+            <>
+              <input type="file" multiple hidden ref={picker} accept=".pdf,.doc,.docx,.ppt,.pptx,.md,.txt"
+                onChange={e => { upload(e.target.files); e.target.value = '' }} />
+              <button className={`drop-zone ${dragging ? 'dragging' : ''}`}
+                onClick={() => picker.current.click()}
+                onDragOver={e => { e.preventDefault(); setDragging(true) }}
+                onDragLeave={() => setDragging(false)}
+                onDrop={e => { e.preventDefault(); setDragging(false); upload(e.dataTransfer.files) }}>
+                <Upload size={26} />
+                <strong>选择文档或拖放到这里</strong>
+                <span>支持 PDF、Word、PPT、Markdown 和 TXT，可多选</span>
+              </button>
+            </>
+          ) : (
+            <form onSubmit={e => {
+              e.preventDefault()
+              onSubmit('scrape', { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: url.trim() }) })
+            }}>
+              <input type="url" aria-label="网页链接" autoFocus placeholder="粘贴网页链接" required
+                value={url} onChange={e => setUrl(e.target.value)} />
+              <button className="primary" disabled={!url.trim()}>导入</button>
+            </form>
+          )}
+        {error && <p role="alert">{error}</p>}
+      </div>
+    </Dialog>
+  )
+}
+
+export default function Sidebar({
+  visible, mobile, onClose, historyVersion, sessionId, selectedDocs, onDocsChange,
+  onTotalDocsChange, onNewChat, onLoadHistory, libraryRef, importTab, onImport,
+}) {
+  const [documents, setDocuments] = useState([])
+  const [history, setHistory] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [preview, setPreview] = useState(null)
+  const [busy, setBusy] = useState('')
+  const [importError, setImportError] = useState('')
+  const [notice, setNotice] = useState('')
+  const knownIds = useRef(new Set())
+  const closeButton = useRef(null)
+
+  const loadDocuments = useCallback(async () => {
+    try {
+      const res = await fetch('/api/documents')
+      if (!res.ok) throw new Error()
+      const { documents: docs = [] } = await res.json()
+      setDocuments(docs)
+      const ids = docs.map(doc => doc.id)
+      const previous = knownIds.current
+      onDocsChange(selected => ids.filter(id => selected.includes(id) || !previous.has(id)))
+      knownIds.current = new Set(ids)
+      onTotalDocsChange(ids)
+    } catch {
+      setError('资料列表加载失败')
+    } finally {
+      setLoading(false)
+    }
+  }, [onDocsChange, onTotalDocsChange])
+
+  const loadHistory = useCallback(async () => {
+    try {
+      const res = await fetch('/api/conversations')
+      if (!res.ok) throw new Error()
+      const data = await res.json()
+      setHistory(data.conversations || [])
+    } catch {
+      setError('最近对话加载失败')
+    }
+  }, [])
+
+  useEffect(() => { Promise.resolve().then(loadDocuments) }, [loadDocuments])
+  useEffect(() => { Promise.resolve().then(loadHistory) }, [historyVersion, loadHistory])
+  useEffect(() => {
+    if (visible && mobile) closeButton.current?.focus()
+  }, [visible, mobile])
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(''), 3500)
+    return () => clearTimeout(timer)
+  }, [notice])
+
+  function changeTab(tab) {
+    setImportError('')
+    onImport(tab)
+  }
+
+  async function importData(endpoint, options, count) {
+    if (busy) return
+    const files = endpoint === 'upload'
+    setImportError('')
+    setBusy(files ? `正在解析 ${count} 份文档…` : '正在提取网页内容…')
+    try {
+      const res = await fetch(`/api/documents/${endpoint}`, { method: 'POST', ...options })
+      const data = await res.json()
+      if (!res.ok) {
+        setImportError(typeof data.detail === 'string' ? data.detail : '导入失败，请检查资料格式。')
+        return
+      }
+      if (files && !data.files?.length) {
+        setImportError('文档中没有可解析的内容。')
+        return
+      }
+      setBusy('正在更新资料列表…')
+      await loadDocuments()
+      setNotice(files ? `已导入 ${data.files.length} / ${count} 份文档` : '已导入网页')
+      onImport(null)
+      if (mobile) onClose()
+    } catch {
+      setImportError('导入失败，请检查服务连接后重试。')
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function openHistory(id) {
+    try {
+      const res = await fetch(`/api/conversations/${id}`)
+      if (!res.ok) throw new Error()
+      const data = await res.json()
+      onLoadHistory(data.messages, id)
+      if (mobile) onClose()
+    } catch {
+      setError('无法打开对话')
+    }
+  }
+
+  async function remove(kind, item) {
+    if (!window.confirm(`确定删除「${item.title || item.name}」吗？`)) return
+    try {
+      const res = await fetch(`/api/${kind}/${item.id}`, { method: 'DELETE' })
+      if (!res.ok) throw new Error()
+      if (kind === 'documents') {
+        setDocuments(prev => prev.filter(doc => doc.id !== item.id))
+        onDocsChange(prev => prev.filter(id => id !== item.id))
+        onTotalDocsChange(prev => prev.filter(id => id !== item.id))
+      } else {
+        setHistory(prev => prev.filter(h => h.id !== item.id))
+        if (sessionId === item.id) onNewChat()
+      }
+    } catch {
+      setError('删除失败，请重试')
+    }
+  }
+
+  return (
+    <>
+      <aside hidden={!visible} className="sidebar" aria-label="资料与最近对话"
+        onKeyDown={e => { if (e.key === 'Escape') onClose() }}>
+        <div className="brand">
+          <RobotAvatar size={44} />DocuMind
+          <button ref={closeButton} className="icon" onClick={onClose} aria-label="收起资料侧栏"><PanelLeftClose /></button>
+        </div>
+        <button className="secondary new-chat" onClick={() => { onNewChat(); if (mobile) onClose() }}>
+          <SquarePen />新建对话
+        </button>
+        <div className="sidebar-scroll">
+          {error && (
+            <div className="error" role="alert">
+              {error}
+              <button onClick={() => { setError(''); loadDocuments(); loadHistory() }}>刷新</button>
+            </div>
+          )}
+          <section className="library" ref={libraryRef} tabIndex={-1} aria-label="我的资料">
+            <h2>我的资料
+              <button className="icon" title="添加资料" aria-label="添加资料" onClick={() => changeTab('file')}><Plus /></button>
+            </h2>
+            {loading ? <p>正在加载…</p> : !documents.length ? <p>还没有资料</p> :
+              documents.map(doc => (
+                <div key={doc.id} className="side-row">
+                  <label title={[doc.title || doc.name, doc.pages].filter(Boolean).join(' · ')}>
+                    <input type="checkbox" checked={selectedDocs.includes(doc.id)}
+                      onChange={e => {
+                        const checked = e.target.checked
+                        onDocsChange(prev => checked ? [...prev, doc.id] : prev.filter(id => id !== doc.id))
+                      }} />
+                    <FileText /><span className="truncate">{doc.title || doc.name}</span>
+                  </label>
+                  <div className="row-actions">
+                    <button className="icon" onClick={() => setPreview(doc)} title="预览文档" aria-label={`预览 ${doc.name}`}><Eye /></button>
+                    <button className="icon delete" onClick={() => remove('documents', doc)} title="删除文档" aria-label={`删除 ${doc.name}`}><Trash2 /></button>
+                  </div>
+                </div>
+              ))}
+          </section>
+          <section>
+            <h2>最近对话</h2>
+            {!history.length && <p>还没有对话</p>}
+            {history.map(h => (
+              <div key={h.id} className={`side-row ${sessionId === h.id ? 'active' : ''}`}>
+                <button className="history-item" onClick={() => openHistory(h.id)}
+                  title={[h.title, h.created_at || h.date].filter(Boolean).join(' · ')}>
+                  <MessageSquare /><span className="truncate">{h.title || '新对话'}</span>
+                </button>
+                <div className="row-actions">
+                  <button className="icon delete" onClick={() => remove('conversations', h)} title="删除对话" aria-label={`删除 ${h.title}`}><Trash2 /></button>
+                </div>
+              </div>
+            ))}
+          </section>
+        </div>
+      </aside>
+      {preview && <DocumentPreview doc={preview} onClose={() => setPreview(null)} />}
+      {importTab && <ImportDialog tab={importTab} onTab={changeTab} onSubmit={importData} busy={busy} error={importError} />}
+      {!importTab && (busy || notice || importError) && (
+        <div className="notice" role="status">
+          {busy || importError || notice}
+          {importError && <button className="icon" onClick={() => setImportError('')} aria-label="关闭"><X /></button>}
+        </div>
+      )}
+    </>
+  )
+}

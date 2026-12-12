@@ -1,36 +1,25 @@
-import { useState, useCallback } from 'react'
-import { ChevronRight, FileText } from 'lucide-react'
+import { ChevronDown, FileText } from 'lucide-react'
 
-function ReferencePanel({ sources = [] }) {
-  const [isExpanded, setIsExpanded] = useState(false)
-
-  const handleToggle = useCallback(() => {
-    setIsExpanded(prev => !prev)
-  }, [])
-
-  if (!sources || sources.length === 0) return null
-
-  return (
-    <div className="reference-panel">
-      <button className="reference-toggle" onClick={handleToggle} aria-expanded={isExpanded}>
-        <ChevronRight size={14} className={isExpanded ? 'rotated' : ''} />
-        参考来源 ({sources.length})
-      </button>
-      {isExpanded && (
-        <div className="reference-sources">
-          {sources.map((ref, idx) => (
-            <div key={ref.title + ref.snippet?.slice(0, 20) || idx} className="reference-source">
-              <div className="source-title">
-                <FileText size={12} style={{ marginRight: 4, verticalAlign: 'middle' }} />
-                {ref.title}{ref.page ? ` · ${ref.page}` : ''}
-              </div>
-              <div className="source-snippet">{ref.snippet || ''}</div>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  )
+function pageLabel(page) {
+  if (!page || page === 'None') return ''
+  return /^\d+$/.test(page) ? `第 ${page} 页` : page
 }
 
-export default ReferencePanel
+export default function ReferencePanel({ sources = [] }) {
+  if (!sources?.length) return null
+  return (
+    <section className="sources" aria-label="参考来源">
+      {sources.map((source, index) => (
+        <details key={source.chunk_id || index} open={index === 0}>
+          <summary>
+            <FileText size={16} />
+            <span className="truncate" title={source.title}>{source.title}</span>
+            <span>{pageLabel(source.page)}</span>
+            <ChevronDown size={16} />
+          </summary>
+          <div className="snippet">{source.snippet}</div>
+        </details>
+      ))}
+    </section>
+  )
+}

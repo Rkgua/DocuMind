@@ -24,7 +24,7 @@ function CodeBlock({ language, children }) {
         padding: '4px 12px',
         background: '#2d2d3d',
         color: '#a0a0b0',
-        fontSize: '0.78rem',
+        fontSize: '13px',
         fontFamily: 'monospace',
       }}>
         <span>{language || 'code'}</span>
@@ -37,7 +37,7 @@ function CodeBlock({ language, children }) {
             padding: '2px 8px',
             borderRadius: 4,
             color: '#a0a0b0',
-            fontSize: '0.75rem',
+            fontSize: '13px',
             cursor: 'pointer',
             background: 'transparent',
             border: 'none',
@@ -56,7 +56,7 @@ function CodeBlock({ language, children }) {
         customStyle={{
           margin: 0,
           borderRadius: '0 0 var(--radius-md) var(--radius-md)',
-          fontSize: '0.82rem',
+          fontSize: '14px',
           lineHeight: 1.5,
         }}
       >
@@ -71,20 +71,12 @@ function MarkdownRenderer({ content }) {
     <ReactMarkdown
       remarkPlugins={[remarkGfm]}
       components={{
-        code({ node: _node, inline, className, children, ...props }) {
-          void _node
-          const match = /language-(\w+)/.exec(className || '')
-          if (!inline && match) {
-            return <CodeBlock language={match[1]}>{children}</CodeBlock>
-          }
-          return (
-            <code className={className} {...props}>
-              {children}
-            </code>
-          )
+        table({ children }) {
+          return <div className="table-scroll"><table>{children}</table></div>
         },
         pre({ children }) {
-          return <>{children}</>
+          const language = /language-(\S+)/.exec(children.props?.className || '')?.[1]
+          return <CodeBlock language={language}>{children.props?.children}</CodeBlock>
         },
       }}
     >

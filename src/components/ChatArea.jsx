@@ -1,184 +1,198 @@
-import { useState, useRef, useEffect, useCallback } from 'react'
-import { Send, Square, Trash2, Sparkles, PanelLeft, ArrowDown } from 'lucide-react'
+import { useState, useRef, useEffect, useLayoutEffect } from 'react'
+import {
+  AlignLeft, ArrowDown, ArrowUp, Files, Link2, ListChecks, Moon, PanelLeft,
+  Plus, ScanText, Square, SquarePen, Sun, Upload,
+} from 'lucide-react'
 import MarkdownRenderer from './MarkdownRenderer'
 import ReferencePanel from './ReferencePanel'
-function ChatArea({ messages, onSend, onStop, isStreaming, references = {}, onNewChat, onInputActivity, onToggleSidebar, onOpenLibrary, selectedCount, totalCount, mode, onModeChange }) {
+import RobotAvatar from './RobotAvatar'
+import './ChatCompanion.css'
+
+const starters = [
+  { icon: AlignLeft, label: '总结要点', prompt: '总结所选资料的核心内容' },
+  { icon: ScanText, label: '提取依据', prompt: '提取关键结论并列出依据' },
+  { icon: ListChecks, label: '整理待办', prompt: '整理资料中的待办事项' },
+]
+
+function Answer({ message, sources, status, canRetry, onRetry, mode }) {
+  return (
+    <article className="answer">
+      <div className="byline">
+        <RobotAvatar status={status} /> DocuMind
+        {status === 'thinking' && (
+          <span className="thinking" role="status">{mode === 'documents' ? '正在查找资料…' : '正在思考…'}</span>
+        )}
+      </div>
+      {message.content && (
+        <div className="markdown"><MarkdownRenderer content={message.content} /></div>
+      )}
+      {message.status && (
+        <div className="message-status" role="status">
+          {message.status === 'stopped' ? '已停止生成' : '回答中断'}
+          <button disabled={!canRetry} onClick={() => onRetry(message.retryText)}>重新回答</button>
+        </div>
+      )}
+      <ReferencePanel sources={sources} />
+    </article>
+  )
+}
+
+export default function ChatArea({
+  messages, onSend, onStop, isStreaming, references, onNewChat, onInputActivity,
+  onToggleSidebar, onOpenLibrary, selectedCount, totalCount, mode, onModeChange,
+  robotStatus, onGreet, onImport, sidebarOpen, inert, light, onToggleTheme,
+}) {
   const [input, setInput] = useState('')
-  const [awayFromBottom, setAwayFromBottom] = useState(false)
-  const followRef = useRef(true)
-  const inputRef = useRef('')
-  const messagesEndRef = useRef(null)
-  const textareaRef = useRef(null)
-  const scrollContainerRef = useRef(null)
+  const [away, setAway] = useState(false)
+  const textarea = useRef(null)
+  const thread = useRef(null)
+  const general = mode === 'general'
+  const chatting = messages.length > 0
+  const firstVisit = !chatting && !general && !totalCount
+  const canSend = !isStreaming && (general || selectedCount > 0)
+  const startId = messages[0]?.id
 
-  // 平滑滚动至最新内容（流式输出时用 instant 避免卡顿）
+  useLayoutEffect(() => {
+    const el = textarea.current
+    if (el) {
+      el.style.height = 'auto'
+      el.style.height = el.scrollHeight + 'px'
+    }
+  }, [input, firstVisit, chatting])
+
+  // 切换会话时定位到末尾。用户向上阅读时暂停跟随流式输出。
   useEffect(() => {
-    const container = scrollContainerRef.current
-    if (!container) return
-    if (followRef.current) {
-      messagesEndRef.current?.scrollIntoView({
-        behavior: isStreaming ? 'auto' : 'smooth',
-        block: 'end',
-      })
-    }
-  }, [messages, isStreaming])
+    if (thread.current) thread.current.scrollTop = thread.current.scrollHeight
+  }, [startId, chatting])
 
-  // Auto resize textarea
   useEffect(() => {
-    const ta = textareaRef.current
-    if (ta) {
-      ta.style.height = 'auto'
-      ta.style.height = Math.min(ta.scrollHeight, 200) + 'px'
+    if (!away && thread.current) thread.current.scrollTop = thread.current.scrollHeight
+  }, [messages, references, away])
+
+  function send(text, retry = false) {
+    if (!text.trim() || !canSend) return
+    setAway(false)
+    onSend(text.trim())
+    if (!retry) setInput('')
+  }
+
+  function handleKeyDown(event) {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault()
+      send(input)
     }
-  }, [input])
+  }
 
-  const handleSend = useCallback(() => {
-    const text = inputRef.current.trim()
-    if (!text || isStreaming || (mode === 'documents' && !selectedCount)) return
-    followRef.current = true
-    onSend(text)
-    setInput('')
-    inputRef.current = ''
-    if (textareaRef.current) {
-      textareaRef.current.style.height = 'auto'
-    }
-  }, [onSend, isStreaming, selectedCount, mode])
-
-  const handleKeyDown = useCallback((e) => {
-    if (e.nativeEvent.isComposing || e.keyCode === 229) return
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault()
-      handleSend()
-    }
-  }, [handleSend])
-
-  const handleClearContext = useCallback(() => {
-    if (onNewChat) onNewChat()
-  }, [onNewChat])
-
-  const hasMessages = messages.length > 0
+  let title = '想从资料里了解什么？'
+  let subtitle = `已选 ${selectedCount} 份资料，回答会附上原文出处。`
+  if (general) {
+    title = '今天想聊点什么？'
+    subtitle = '通用问答不读取资料，也不联网。'
+  } else if (firstVisit) {
+    title = '先导入一份资料'
+    subtitle = '上传文档或粘贴网页链接，提问时可以查看原文。'
+  } else if (!selectedCount) {
+    title = '选择要提问的资料'
+    subtitle = '在资料库中勾选一份或多份文档。'
+  }
 
   return (
-    <main className="chat-area">
-      {/* Header */}
-      <div className="chat-header">
-        <button className="chat-action-btn" onClick={onToggleSidebar} aria-label="展开或收起资料侧栏"><PanelLeft size={20} /></button>
-        <span className="chat-title">
-          {hasMessages ? '当前对话' : '智能文档助手'}
-        </span>
-        <span className="chat-model-badge">
-          <Sparkles size={12} style={{ marginRight: 4, verticalAlign: 'middle' }} />
-          {mode === 'general' ? '通用问答 · 未联网' : '基于资料回答'}
-        </span>
-      </div>
+    <main className="chat-area" inert={inert} data-sidebar-open={sidebarOpen}>
+      <header className="chat-header">
+        {!sidebarOpen && (
+          <button className="icon" onClick={onToggleSidebar} aria-label="展开资料侧栏"><PanelLeft /></button>
+        )}
+        <h1 className="truncate">{messages[0]?.content || '新对话'}</h1>
+        <button className="icon" onClick={onToggleTheme} aria-label={light ? '切换深色模式' : '切换浅色模式'}>
+          {light ? <Moon /> : <Sun />}
+        </button>
+        <button className="icon" onClick={onNewChat} title="新建对话" aria-label="新建对话"><SquarePen /></button>
+      </header>
 
-      {/* Messages */}
-      <div className="chat-messages" ref={scrollContainerRef} style={{ position: 'relative' }} onScroll={() => {
-        const el = scrollContainerRef.current
-        followRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 100
-        setAwayFromBottom(!followRef.current)
-      }}>
-        {!hasMessages ? (
-          <div className="empty-state">
-            <div className="empty-title">DocuMind 智能文档助手</div>
-            <div className="empty-subtitle">
-              {totalCount ? `已有 ${totalCount} 份资料。选择文档后，开始提问或试试下面的任务。` : '把文档和网页变成可以对话的知识。先导入一份资料，开始探索。'}
-            </div>
-            <button className="primary-cta" onClick={onOpenLibrary}>{totalCount ? '管理与选择资料' : '上传文档 / 导入网页'}</button>
-            {selectedCount > 0 && <div className="starter-prompts">{['总结所选资料的核心内容', '提取关键结论并列出依据', '整理资料中的待办事项'].map(prompt => <button key={prompt} onClick={() => { setInput(prompt); inputRef.current = prompt; textareaRef.current?.focus() }}>{prompt}</button>)}</div>}
+      {chatting && (
+        <div className="thread" ref={thread} onScroll={({ currentTarget: el }) => {
+          setAway(el.scrollHeight - el.scrollTop - el.clientHeight > 100)
+        }}>
+          <div className="column messages">
+            {messages.map((msg, i) => msg.role === 'user' ? (
+              <div key={msg.id || i} className="question">{msg.content}</div>
+            ) : (
+              <Answer key={msg.id || i} message={msg} sources={references[msg.id]}
+                status={i === messages.length - 1 ? robotStatus : undefined}
+                mode={mode} canRetry={canSend} onRetry={text => send(text, true)} />
+            ))}
           </div>
-        ) : (
-          <div className="message-container">
-            {messages.map((msg, idx) => (
-              <div
-                key={msg.id || idx}
-                className={`message-wrapper ${msg.role}`}
-              >
-                <div className={`message-bubble ${msg.role}`}>
-                  {msg.role === 'ai' || msg.role === 'assistant' ? (
-                    <div className="message-content">
-                      {msg.content ? (
-                        <MarkdownRenderer content={msg.content} />
-                      ) : !msg.status ? (
-                        <span className="typing-cursor" />
-                      ) : null}
-                      {msg.status && <div className="message-status" role="status">{msg.status === 'stopped' ? '已停止生成' : '回答中断，可重试'} <button disabled={isStreaming || (mode === 'documents' && !selectedCount)} onClick={() => onSend(msg.retryText)}>重新回答</button></div>}
-                      {(msg.role === 'ai' || msg.role === 'assistant') && msg.content && (
-                        <ReferencePanel sources={references[msg.id]} />
-                      )}
-                    </div>
+        </div>
+      )}
+
+      <div className={chatting ? 'dock' : 'welcome'}>
+        <div className="column">
+          {!chatting && (
+            <div className="intro">
+              <button className="orbit" aria-label="和 DocuMind 打招呼" title="和我打个招呼" onClick={onGreet}>
+                <RobotAvatar status={robotStatus} size={168} />
+              </button>
+              <h2>{title}</h2>
+              <p>{subtitle}</p>
+            </div>
+          )}
+          {firstVisit ? (
+            <div className="first-actions">
+              <button className="primary" onClick={() => onImport('file')}><Upload />上传文档</button>
+              <button className="secondary" onClick={() => onImport('web')}><Link2 />导入网页</button>
+              <p>支持 PDF、Word、PPT、Markdown 和 TXT</p>
+              <button className="text-btn" onClick={() => onModeChange('general')}>切换到通用问答</button>
+            </div>
+          ) : (
+            <>
+              {chatting && away && (
+                <button className="jump secondary" onClick={() => setAway(false)}><ArrowDown />回到最新回答</button>
+              )}
+              <div className="composer">
+                <textarea ref={textarea} rows={1} value={input} aria-label="输入问题"
+                  placeholder={isStreaming ? '可以继续输入补充问题…' : chatting ? '继续追问…' : general ? '输入问题…' : '针对所选资料提问…'}
+                  onFocus={() => onInputActivity(true)}
+                  onBlur={() => onInputActivity(false)}
+                  onChange={e => setInput(e.target.value)}
+                  onKeyDown={handleKeyDown} />
+                <div className="tools">
+                  <button className="icon add" onClick={() => onImport('file')} title="导入资料" aria-label="导入资料"><Plus /></button>
+                  <select aria-label="回答模式" value={mode} disabled={isStreaming} onChange={e => onModeChange(e.target.value)}>
+                    <option value="documents">资料问答</option>
+                    <option value="general">通用问答</option>
+                  </select>
+                  {general ? <span className="offline">未联网</span> :
+                    <button className="scope" onClick={totalCount ? onOpenLibrary : () => onImport('file')}>
+                      <Files />{selectedCount ? `${selectedCount} 份资料` : totalCount ? '选择资料' : '导入资料'}
+                    </button>}
+                  {isStreaming ? (
+                    <button className="icon send" aria-label="停止生成" onClick={onStop}><Square size={15} fill="currentColor" /></button>
                   ) : (
-                    <div style={{ whiteSpace: 'pre-wrap' }}>{msg.content}</div>
+                    <button className="icon send" title="Enter 发送 · Shift+Enter 换行" aria-label="发送问题"
+                      disabled={!canSend || !input.trim()} onClick={() => send(input)}><ArrowUp /></button>
                   )}
                 </div>
               </div>
-            ))}
-            <div ref={messagesEndRef} />
-          </div>
+              {!chatting && !general && selectedCount > 0 && (
+                <div className="starters">
+                  {starters.map(({ icon: Icon, label, prompt }) => (
+                    <button key={label} onClick={() => { setInput(prompt); textarea.current.focus() }}>
+                      <Icon />{label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+        {chatting && (
+          <button className="chat-companion" aria-label="和 DocuMind 打招呼" title="和我打个招呼"
+            disabled={isStreaming} onClick={onGreet}>
+            <RobotAvatar status={robotStatus} size={256} />
+          </button>
         )}
-      </div>
-
-      {/* Input Area */}
-      <div className="chat-input-area">
-        {awayFromBottom && <button className="jump-latest" onClick={() => { followRef.current = true; messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }); setAwayFromBottom(false) }}><ArrowDown size={14} />回到最新回答</button>}
-        <div className="input-context">
-          <select aria-label="回答模式" value={mode} disabled={isStreaming} onChange={e => onModeChange(e.target.value)}><option value="documents">资料问答</option><option value="general">通用问答（未联网）</option></select>
-          {mode === 'documents' ? <button className="source-scope" onClick={onOpenLibrary}>{selectedCount ? `已选 ${selectedCount} 份资料 · 修改范围` : totalCount ? '尚未选择资料 · 点击选择' : '先导入资料，再开始提问'}</button> : <span className="source-scope">基于模型知识，不检索资料或实时网页</span>}
-        </div>
-        <div className="chat-input-wrapper">
-          <textarea
-            ref={textareaRef}
-            aria-label="输入问题"
-            placeholder={isStreaming ? 'AI 正在回答中，可继续输入补充问题...' : '输入您的问题... (Shift+Enter 换行)'}
-            value={input}
-            onFocus={() => onInputActivity?.(true)}
-            onBlur={() => { if (!input.trim()) onInputActivity?.(false) }}
-            onChange={(e) => {
-              const nextValue = e.target.value
-              setInput(nextValue)
-              inputRef.current = nextValue
-              onInputActivity?.(Boolean(nextValue.trim()))
-            }}
-            onKeyDown={handleKeyDown}
-            rows={1}
-          />
-          <div className="chat-input-actions">
-            <button
-              className="chat-action-btn"
-              onClick={handleClearContext}
-              title="新建对话"
-              aria-label="新建对话"
-            >
-              <Trash2 size={18} />
-            </button>
-            {isStreaming ? (
-              <button
-                className="chat-action-btn stop-btn"
-                onClick={onStop}
-                title="停止生成"
-                aria-label="停止生成"
-              >
-                <Square size={16} />
-              </button>
-            ) : (
-              <button
-                className="chat-action-btn send-btn"
-                onClick={handleSend}
-                disabled={!input.trim() || (mode === 'documents' && !selectedCount)}
-                title="发送"
-                aria-label="发送问题"
-              >
-                <Send size={16} />
-              </button>
-            )}
-          </div>
-        </div>
-        <div className="chat-input-hint">
-          {isStreaming ? '点击 ■ 停止生成 · 也可继续输入补充问题' : 'Enter 发送 · Shift+Enter 换行'}
-        </div>
       </div>
     </main>
   )
 }
-
-export default ChatArea

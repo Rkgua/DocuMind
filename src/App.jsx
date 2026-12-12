@@ -2,11 +2,14 @@ import { useState, useRef, useCallback, useEffect } from "react";
 import "./App.css";
 import Sidebar from "./components/Sidebar";
 import ChatArea from "./components/ChatArea";
-import RobotAvatar from "./components/RobotAvatar";
 
 function App() {
   //状态管理部分
-  const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth > 900);
+  const [mobile, setMobile] = useState(() => window.matchMedia("(max-width: 900px)").matches);
+  const [sidebarOpen, setSidebarOpen] = useState(!mobile);
+  const [importTab, setImportTab] = useState(null);
+  const [light, setLight] = useState(() => localStorage.getItem("documind-theme") === "light");
+  const libraryRef = useRef(null);
   const [historyVersion, setHistoryVersion] = useState(0);
   const [mode, setMode] = useState('documents');
   const [messages, setMessages] = useState([]);
@@ -33,13 +36,18 @@ function App() {
     }
   }, []);
 
-  // 页面加载 → 闪亮登场 → 待机
   useEffect(() => {
-    const t = setTimeout(() => setRobotStatus("idle"), 1100);
-    return () => clearTimeout(t);
+    const media = window.matchMedia("(max-width: 900px)");
+    function resize(event) {
+      setMobile(event.matches);
+      setSidebarOpen(!event.matches);
+    }
+    media.addEventListener("change", resize);
+    return () => media.removeEventListener("change", resize);
   }, []);
 
   useEffect(() => {
+    robotStatusTimerRef.current = setTimeout(() => setRobotStatus("idle"), 1800);
     return () => {
       if (robotStatusTimerRef.current) {
         clearTimeout(robotStatusTimerRef.current);
@@ -47,13 +55,31 @@ function App() {
     };
   }, []);
 
+  // Only the idle companion naps. Scrolling and keyboard activity wake it.
+  useEffect(() => {
+    if (robotStatus !== "idle" && robotStatus !== "sleepy") return;
+    let timer;
+    function reset() {
+      clearTimeout(timer);
+      if (robotStatus === "sleepy") setRobotStatus("idle");
+      else timer = setTimeout(() => setRobotStatus("sleepy"), 75000);
+    }
+    if (robotStatus === "idle") reset();
+    const events = ["pointerdown", "keydown", "scroll"];
+    events.forEach(name => window.addEventListener(name, reset, true));
+    return () => {
+      clearTimeout(timer);
+      events.forEach(name => window.removeEventListener(name, reset, true));
+    };
+  }, [robotStatus]);
+
   const handleInputActivity = useCallback(
     (active) => {
       if (!isStreaming) {
-        setRobotStatus(active ? "listening" : "idle");
+        setRobotStatusFor(active ? "listening" : "idle");
       }
     },
-    [isStreaming],
+    [isStreaming, setRobotStatusFor],
   );
 
   // 用户发送后进入思考，收到首个流式片段后进入输出状态
@@ -66,7 +92,7 @@ function App() {
       setIsStreaming(true);
       setRobotStatusFor("thinking");
       const aiMsgId = crypto.randomUUID();
-      const aiMsg = { role: "ai", content: "", id: aiMsgId };
+      const aiMsg = { role: "assistant", content: "", id: aiMsgId };
       setMessages((prev) => [...prev, aiMsg]);
 
       // 处理流式请求的关键，确保在用户点击“停止”或组件卸载时，
@@ -143,7 +169,7 @@ function App() {
         }
         if (controller.signal.aborted || abortControllerRef.current !== controller) return;
         terminalStatusSet = true;
-        setRobotStatusFor("success", 900);
+        setRobotStatusFor("success", 1600);
       } catch (err) {
         if (abortControllerRef.current !== controller) return;
         setMessages(prev => prev.map(m => m.id === aiMsgId ? { ...m, status: err.name === "AbortError" ? "stopped" : "error", retryText: text } : m));
@@ -156,7 +182,7 @@ function App() {
             ),
           );
           terminalStatusSet = true;
-          setRobotStatusFor("error", 1100);
+          setRobotStatusFor("error", 1900);
         }
       } finally {
         if (abortControllerRef.current === controller) {
@@ -202,16 +228,24 @@ function App() {
 
   useEffect(() => () => abortControllerRef.current?.abort(), []);
 
+  function openLibrary() {
+    setSidebarOpen(true);
+    requestAnimationFrame(() => libraryRef.current?.focus());
+  }
+
+  function toggleTheme() {
+    setLight(!light);
+    localStorage.setItem("documind-theme", light ? "dark" : "light");
+  }
+
   return (
-    <div className={`app-container ${sidebarOpen ? "sidebar-open" : ""}`}>
-      {sidebarOpen && <button className="sidebar-backdrop" aria-label="关闭侧栏" onClick={() => setSidebarOpen(false)} />}
-      <div className="robot-fixed">
-        <RobotAvatar
-          status={robotStatus}
-          size={250}
-        />
-      </div>
+    <div className="app-container" data-theme={light ? "light" : "dark"}>
+      {mobile && sidebarOpen && <button className="sidebar-backdrop" aria-label="关闭侧栏" onClick={() => setSidebarOpen(false)} />}
       <Sidebar
+        libraryRef={libraryRef}
+        importTab={importTab}
+        onImport={setImportTab}
+        mobile={mobile}
         visible={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
         historyVersion={historyVersion}
@@ -223,10 +257,17 @@ function App() {
         onLoadHistory={handleLoadHistory}
       />
       <ChatArea
+        light={light}
+        onToggleTheme={toggleTheme}
+        robotStatus={robotStatus}
+        onGreet={() => setRobotStatusFor("wave", 2400)}
+        sidebarOpen={sidebarOpen}
+        inert={mobile && sidebarOpen}
+        onImport={setImportTab}
         mode={mode}
         onModeChange={setMode}
         onToggleSidebar={() => setSidebarOpen(v => !v)}
-        onOpenLibrary={() => setSidebarOpen(true)}
+        onOpenLibrary={openLibrary}
         selectedCount={selectedDocs.length}
         totalCount={totalDocIds.length}
         messages={messages}
